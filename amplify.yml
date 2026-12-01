@@ -18,19 +18,22 @@
 # callbacks and API/S3 CORS allow the live site.
 
 version: 1
-appRoot: app
+# NOTE: do NOT use `appRoot` here — Amplify ignored it and ran npm install
+# at the repo root (no package.json there), failing with ENOENT. The app
+# lives in app/, so every phase cd's into it explicitly and the artifacts
+# point at app/dist.
 frontend:
   phases:
     preBuild:
       commands:
-        - npm ci
+        - cd app && npm ci
     build:
       commands:
-        - npm run build
+        - cd app && npm run build
   artifacts:
-    baseDirectory: dist
+    baseDirectory: app/dist
     files:
       - '**/*'
   cache:
     paths:
-      - node_modules/**/*
+      - app/node_modules/**/*
