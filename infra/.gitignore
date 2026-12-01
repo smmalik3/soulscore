@@ -1,0 +1,20 @@
+# Terraform state, provider plugins, and build artifacts — never committed.
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfstate.*
+crash.log
+crash.*.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+.build/
+*.zip
+
+# Real variables file (see terraform.tfvars.example). No secrets live in
+# this stack, but tfvars stays local anyway.
+terraform.tfvars
+
+# Lambda local-testing dependencies.
+lambda/*/node_modules/

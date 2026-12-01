@@ -1,0 +1,36 @@
+# SoulScore frontend — AWS Amplify build settings.
+#
+# Environment variables (set in the Amplify console: App settings >
+# Environment variables — they are NOT set here). Values come from
+# `terraform output` in infra/ after the backend is deployed:
+#
+#   VITE_API_URL                = api_url output (no trailing slash)
+#   VITE_COGNITO_USER_POOL_ID   = user_pool_id output
+#   VITE_COGNITO_CLIENT_ID      = user_pool_client_id output
+#   VITE_COGNITO_DOMAIN         = cognito_domain output
+#   VITE_COGNITO_REDIRECT_URI   = the Amplify app URL, e.g.
+#                                 https://main.d1234567890.amplifyapp.com/
+#
+# After changing any of these, trigger a redeploy in Amplify — Vite bakes
+# VITE_* vars into the build at build time, so edits need a rebuild.
+# Also add the Amplify URL to infra/terraform.tfvars (callback_urls,
+# logout_urls, amplify_origin) and re-run `terraform apply` so Cognito
+# callbacks and API/S3 CORS allow the live site.
+
+version: 1
+appRoot: app
+frontend:
+  phases:
+    preBuild:
+      commands:
+        - npm ci
+    build:
+      commands:
+        - npm run build
+  artifacts:
+    baseDirectory: dist
+    files:
+      - '**/*'
+  cache:
+    paths:
+      - node_modules/**/*

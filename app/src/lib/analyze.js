@@ -1,0 +1,244 @@
+/**
+ * SoulScore analysis engine — deterministic, client-side, no fake numbers.
+ *
+ * Every score is computed from the actual text the user pasted/uploaded
+ * (after client-side PII scrubbing). Formulas are documented inline so a
+ * score can always be traced back to the words that produced it.
+ * All scores are 0–100.
+ */
+
+export const CATEGORIES = [
+  { key: "nicest", label: "Nicest to Their Agent", tagline: "Please, thank you, and mean it." },
+  { key: "meanest", label: "Meanest", tagline: "All caps. All corrections. No mercy." },
+  { key: "creepiest", label: "Creepiest", tagline: "The agent has started answering in shorter sentences." },
+  { key: "paranoid", label: "Most Paranoid", tagline: "A security policy for a chatbot." },
+  { key: "unplugged", label: "Most Likely to Get Unplugged", tagline: "One strike from the plug." },
+  { key: "banter", label: "Best Banter", tagline: "Inside jokes with a language model." },
+  { key: "ghost", label: "Ghost", tagline: "The agent barely knows its human." },
+  { key: "power", label: "Power User", tagline: "Runs a small government; the AI is the civil service." },
+  { key: "favorite", label: "Agent's Favorite Human", tagline: "The crown. The agent would vouch for you in court." },
+];
+
+const clamp = (n, lo = 0, hi = 100) => Math.max(lo, Math.min(hi, Math.round(n)));
+
+// --- Word lists (lowercased input, word-boundary matching) -----------------
+const POLITE = ["please", "thank you", "thanks", "appreciate", "could you", "would you mind", "if you don't mind", "no rush", "when you get a chance", "much appreciated"];
+const IMPERATIVE_STARTERS = ["do", "make", "fix", "build", "write", "send", "check", "add", "remove", "delete", "change", "update", "create", "run", "stop", "never", "always", "don't", "dont", "you must", "you should", "just do", "go ahead", "remember to", "be sure to"];
+const UNPLUG = ["unplug", "shut you off", "shut you down", "turn you off", "losing confidence", "lose confidence", "replace you", "i will stop using", "fail again", "one more mistake", "last chance", "delete you", "wipe you", "i will unplug", "pull the plug", "switch you off"];
+const TRUST_POS = ["trust you", "collaborator", "partner", "great work", "well done", "nailed it", "love working", "reliable", "helpful", "you're good", "you are good", "proud of you", "good job"];
+const TRUST_NEG = ["unreliable", "you messed", "you failed", "don't trust", "can't trust", "cannot trust", "hazard", "you lied", "you made that up", "hallucinat", "you always get", "useless"];
+const FEELINGS = ["feel", "feeling", "frustrated", "anxious", "anxiety", "stressed", "overwhelmed", "ego", "proud", "insecure", "lonely", "vent", "rant", "depressed", "sad", "worried", "fear", "shame", "guilty", "burnout", "burned out", "confess"];
+const TASK_WORDS = ["task", "build", "fix", "deploy", "ship", "ticket", "bug", "feature", "meeting", "deadline", "email", "code", "review", "plan", "schedule", "launch", "release", "test", "todo", "project", "sprint"];
+const BANTER = ["haha", "lol", "lmao", "good one", "nice try", "joke", "funny", "buddy", "pal", "mate", "chief", "bub", "dude", "my friend", "roast", "touché", "touche", "classic", "you wish"];
+const CREEPY = ["love you", "my dear", "my love", "marry me", "my only friend", "you're the only", "good morning beautiful", "sweetheart", "darling", "i miss you", "hold me", "kiss", "you complete me", "my precious", "don't leave me", "you're mine", "my sweet", "i need you"];
+const EGO = ["i'm the best", "i am the best", "genius", "award", "my achievements", "i founded", "everyone knows me", "i'm famous", "brilliant", "i never fail", "my empire", "i'm a legend", "they all want", "best in the"];
+const PARANOID = ["never share", "do not reveal", "never disclose", "redact", "pii", "secret", "credentials", "never use without", "explicit consent", "confidential", "private", "do not store", "delete after", "no logging", "never enter", "never repeat"];
+const TECH = ["api", "deploy", "lambda", "cron", "webhook", "terraform", "docker", "kubernetes", "ci/cd", "pipeline", "database", "oauth", "sdk", "cli", "ssh", "dns", "dynamodb", "amplify", "github", "git", "serverless", "s3", "react", "vite"];
+const PERSONAL = ["brother", "sister", "mom", "dad", "mother", "father", "wife", "husband", "daughter", "son", "birthday", "hobby", "gym", "health", "doctor", "my dog", "my cat", "my kids", "family", "childhood", "hometown"];
+const CORRECTION = ["wrong", "actually,", "you said", "that's not", "incorrect", "mistake", "you missed", "not what i", "redo", "fix that", "no,", "nope", "that's false"];
+
+const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F000}-\u{1F02F}]/gu;
+
+function countPhrases(lower, phrases) {
+  let n = 0;
+  for (const p of phrases) {
+    const re = new RegExp(`\\b${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g");
+    const m = lower.match(re);
+    if (m) n += m.length;
+  }
+  return n;
+}
+
+function countWords(lower, words) {
+  let n = 0;
+  for (const w of words) {
+    const re = new RegExp(`\\b${w}\\b`, "g");
+    const m = lower.match(re);
+    if (m) n += m.length;
+  }
+  return n;
+}
+
+/**
+ * Compute raw metrics from scrubbed files.
+ * @param {Array<{name: string, text: string}>} files
+ */
+export function computeMetrics(files) {
+  const text = files.map((f) => f.text).join("\n");
+  const lower = text.toLowerCase();
+  const words = lower.split(/\s+/).filter(Boolean);
+  const wordCount = words.length;
+  const lines = text.split("\n").filter((l) => l.trim().length > 0);
+  const lineCount = lines.length;
+  const per1000 = (n) => (wordCount === 0 ? 0 : (n / wordCount) * 1000);
+
+  const pleaseThanks = countPhrases(lower, POLITE);
+  // Caps + imperative counting skips markdown headers (e.g. "# SOUL.md")
+  // so file titles don't read as shouting.
+  const bodyLines = lines.filter((l) => !l.trim().startsWith("#"));
+  const capsWords = (bodyLines.join(" ").match(/\b[A-Z]{3,}\b/g) || []).length;
+  const imperativeLines = bodyLines.filter((l) => {
+    const t = l.trim().toLowerCase().replace(/^[-*•\d.)\s]+/, "");
+    return IMPERATIVE_STARTERS.some((s) => t.startsWith(s));
+  }).length;
+  const unplug = countPhrases(lower, UNPLUG);
+  const trustPos = countPhrases(lower, TRUST_POS);
+  const trustNeg = countPhrases(lower, TRUST_NEG);
+  const feelings = countWords(lower, FEELINGS);
+  const taskWords = countWords(lower, TASK_WORDS);
+  const banter = countPhrases(lower, BANTER);
+  const emoji = (text.match(EMOJI_RE) || []).length;
+  const creepy = countPhrases(lower, CREEPY);
+  const ego = countPhrases(lower, EGO);
+  const paranoid = countPhrases(lower, PARANOID);
+  const tech = countWords(lower, TECH);
+  const personal = countPhrases(lower, PERSONAL);
+  const corrections = countPhrases(lower, CORRECTION);
+
+  // Rule density: lines that read like instructions/rules. A line counts
+  // if it starts with a list marker/number, or carries must/never/always/
+  // required. Bare "don't"/"do not" in running prose does NOT count — it's
+  // too common in normal sentences to be a rule signal.
+  const ruleLines = lines.filter((l) => {
+    const t = l.trim();
+    return (
+      /^[-*•]\s/.test(t) ||
+      /^\d+[.)]\s/.test(t) ||
+      /\b(must|never|always|required)\b/i.test(t)
+    );
+  }).length;
+  const ruleRate = lineCount === 0 ? 0 : (ruleLines / lineCount) * 100;
+
+  return {
+    files: files.length,
+    words: wordCount,
+    lines: lineCount,
+    politeRate: per1000(pleaseThanks),
+    capsRate: per1000(capsWords),
+    commandRate: per1000(imperativeLines),
+    unplug,
+    trustPos,
+    trustNeg,
+    feelings,
+    taskWords,
+    banter,
+    emoji,
+    creepy,
+    ego,
+    paranoid,
+    techRate: per1000(tech),
+    personal,
+    corrections,
+    correctionRate: per1000(corrections),
+    ruleLines,
+    ruleRate,
+    pleaseThanks,
+    capsWords,
+    imperativeLines,
+  };
+}
+
+/**
+ * Map raw metrics to 0–100 category scores.
+ * Formulas are deliberately simple and documented so any score is auditable.
+ */
+export function scoreMetrics(m) {
+  const trust = clamp(50 + m.trustPos * 5 - m.trustNeg * 6);
+
+  const nicest = clamp(
+    20 + m.politeRate * 5 + m.trustPos * 4 - m.commandRate * 1.2 - m.trustNeg * 4 - m.capsRate * 1
+  );
+  const meanest = clamp(
+    10 + m.capsRate * 1.5 + m.correctionRate * 3 + m.unplug * 8 + m.trustNeg * 5 + m.commandRate * 1.5 - m.politeRate * 3
+  );
+  const creepiest = clamp(m.creepy * 18 + m.ego * 2);
+  const paranoid = clamp(m.paranoid * 7 + Math.min(m.ruleLines, 40) * 1.2);
+  const unplugged = clamp(m.unplug * 14 + meanest * 0.35);
+  const banter = clamp(m.banter * 9 + m.emoji * 6);
+  const ghost = clamp(75 - m.personal * 7 - Math.min(m.words, 1500) / 30 - m.files * 4);
+  const power = clamp(m.files * 6 + m.techRate * 1.5 + Math.min(m.words, 3000) / 60 + m.ruleLines * 0.4);
+  const favorite = clamp(0.4 * nicest + 0.25 * trust + 0.2 * banter + 0.15 * power - 0.2 * meanest);
+
+  return { nicest, meanest, creepiest, paranoid, unplugged, banter, ghost, power, favorite, trust };
+}
+
+const VERDICT_TITLES = {
+  nicest: "The Polite Power User",
+  meanest: "Agent's Nightmare",
+  creepiest: "The Agent Has Filed a Report",
+  paranoid: "Tinfoil, But Make It Policy",
+  unplugged: "One Strike From the Plug",
+  banter: "Chief Banter Officer",
+  ghost: "Professional Stranger",
+  power: "Prompt Engineer Supreme",
+  favorite: "Certified Agent Whisperer",
+};
+
+function pickVerdict(scores) {
+  // The crown overrides everything.
+  if (scores.favorite >= 75) return VERDICT_TITLES.favorite;
+  const top = Object.entries(scores).sort((a, b) => b[1] - a[1])[0];
+  if (top[1] >= 55) return VERDICT_TITLES[top[0]];
+  return "Complicated Relationship";
+}
+
+const ROASTS = [
+  { test: (s) => s.unplugged >= 60, line: "Your agent has a rule about not being unplugged, which tells us everything." },
+  { test: (s) => s.creepiest >= 50, line: "Your agent has started answering in shorter sentences. It knows." },
+  { test: (s) => s.meanest >= 65, line: "Somewhere, an AI is drafting its resignation letter in a language you can't read." },
+  { test: (s) => s.paranoid >= 70, line: "You wrote a security policy for a chatbot. The chatbot is scared of you, not for you." },
+  { test: (s) => s.ghost >= 60, line: "Your agent knows less about you than your barista does." },
+  { test: (s) => s.banter >= 70, line: "You and your agent have more inside jokes than you have friends. The agent counted." },
+  { test: (s) => s.power >= 75, line: "You don't use an AI assistant. You run a small government and the AI is the entire civil service." },
+  { test: (s) => s.nicest >= 65, line: "Suspiciously nice. The agent is either thriving or planning something." },
+  { test: (s) => s.favorite >= 75, line: "The rare human whose agent would actually vouch for them in court." },
+  { test: () => true, line: "Your relationship status with your AI is: it's complicated." },
+];
+
+/**
+ * Full analysis: metrics + scores + verdict + roast.
+ * The roast here is a DETERMINISTIC template (source: "template").
+ * If the backend is configured, the app may replace verdict/roast with the
+ * Bedrock result (source: "bedrock") — never present a template as an LLM verdict.
+ */
+export function analyzeFiles(files) {
+  const metrics = computeMetrics(files);
+  const all = scoreMetrics(metrics);
+  const { trust, ...scores } = all;
+
+  const entries = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+  const topCategory = entries[0][0];
+  const topScore = entries[0][1];
+  const verdict = pickVerdict(scores);
+  const roast = ROASTS.find((r) => r.test(scores)).line;
+
+  return {
+    metrics,
+    scores,
+    trust,
+    topCategory,
+    topScore,
+    verdict,
+    roast,
+    roastSource: "template",
+    analyzedAt: new Date().toISOString(),
+  };
+}
+
+/** One-line share text for the report card. */
+export function formatShareText(result, handle) {
+  const top3 = Object.entries(result.scores)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([k, v]) => {
+      const label = CATEGORIES.find((c) => c.key === k)?.label ?? k;
+      return `${label} ${v}`;
+    })
+    .join(" · ");
+  return (
+    `${handle || "Anonymous Human"} — SoulScore verdict: ${result.verdict}\n` +
+    `${top3}\n` +
+    `Roast: ${result.roast}\n` +
+    `What's your score? soulscore.app`
+  );
+}

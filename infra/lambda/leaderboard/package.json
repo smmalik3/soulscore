@@ -1,0 +1,1 @@
+{"dependencies":{"@aws-sdk/client-dynamodb":"^3.600.0"},"description":"SoulScore POST/GET /leaderboard Lambda. AWS SDK v3 is provided by the Lambda Node.js 20 runtime, so this dependency is only needed for local testing (npm install) and is NOT bundled into the deployment zip.","name":"soulscore-leaderboard","private":true,"type":"module","version":"1.0.0"}

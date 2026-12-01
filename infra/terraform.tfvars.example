@@ -1,0 +1,33 @@
+# SoulScore backend — example variables.
+# Copy to terraform.tfvars and edit the values marked REPLACE:
+#   cp terraform.tfvars.example terraform.tfvars
+# Never commit terraform.tfvars if it ever holds anything sensitive
+# (it doesn't need to — there are no secrets in this stack).
+
+aws_region = "us-east-1"
+
+# Must be globally unique. If `terraform apply` fails on the Cognito domain,
+# change this to something else (e.g. "soulscore-app-2026").
+cognito_domain_prefix = "soulscore-app"
+
+# Add the real Amplify URL after the first Amplify deploy, then re-apply
+# so Cognito callbacks and API/S3 CORS allow the live site.
+# The Amplify URL looks like: https://main.d1234567890.amplifyapp.com/
+callback_urls = [
+  "http://localhost:5173/",
+  "https://main.REPLACE_WITH_AMPLIFY_ID.amplifyapp.com/",
+]
+
+logout_urls = [
+  "http://localhost:5173/",
+  "https://main.REPLACE_WITH_AMPLIFY_ID.amplifyapp.com/",
+]
+
+# Same Amplify origin, without a trailing slash. Leave "" until Amplify exists.
+amplify_origin = ""
+
+# Bedrock model for /analyze (Claude 3 Haiku). Change only if you want a
+# different model — the Lambda IAM policy scopes to this exact model.
+bedrock_model_id = "anthropic.claude-3-haiku-20240307-v1:0"
+
+cards_bucket_name_prefix = "soulscore-cards"

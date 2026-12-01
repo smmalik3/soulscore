@@ -1,0 +1,1 @@
+{"dependencies":{"@aws-sdk/client-bedrock-runtime":"^3.600.0"},"description":"SoulScore POST /analyze Lambda. AWS SDK v3 is provided by the Lambda Node.js 20 runtime, so this dependency is only needed for local testing (npm install) and is NOT bundled into the deployment zip.","name":"soulscore-analyze","private":true,"type":"module","version":"1.0.0"}
