@@ -100,8 +100,10 @@ export default function Leaderboard({ onSignIn, auth }) {
         {loading ? (
           <p className="px-5 py-8 font-mono text-sm text-parchment/50">Calling the roll…</p>
         ) : entries.length === 0 ? (
-          <p className="px-5 py-8 text-parchment/60">
-            Nobody on the docket yet. Be the first — submit your evidence and take the stand.
+          <p className="px-5 py-8 leading-relaxed text-parchment/60">
+            {isHarsh
+              ? `No convictions on this count yet — the stand is empty and the gavel is getting impatient. Take the stand and be the first name on the board, if you dare.`
+              : `No one has taken the stand for ${cat?.label} yet. Submit your evidence and be the first name entered into the record.`}
           </p>
         ) : (
           <ol>
@@ -119,20 +121,20 @@ export default function Leaderboard({ onSignIn, auth }) {
                     i + 1
                   )}
                 </span>
-                <span className="flex-1 truncate font-semibold">
+                <span className="min-w-0 flex-1 truncate font-semibold">
                   {e.handle}
-                  {i === 0 && (
-                    <span className="ml-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-brass-bright">
-                      Presiding
-                    </span>
-                  )}
-                  {e.verified && (
-                    <span className="ml-2 inline-flex items-center border border-brass/50 bg-brass/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-brass-bright">
-                      ✓ Verified
-                    </span>
-                  )}
                 </span>
-                <span className="font-mono text-xs text-parchment/45">{e.submittedAt}</span>
+                {i === 0 && (
+                  <span className="shrink-0 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-brass-bright">
+                    Presiding
+                  </span>
+                )}
+                {e.verified && (
+                  <span className="inline-flex shrink-0 items-center border border-brass/50 bg-brass/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-brass-bright">
+                    ✓ Verified
+                  </span>
+                )}
+                <span className="hidden font-mono text-xs text-parchment/45 sm:inline">{e.submittedAt}</span>
                 <span className={`w-10 text-right font-display text-xl font-black ${i === 0 ? "text-brass-bright" : ""}`}>{e.score}</span>
               </li>
             ))}

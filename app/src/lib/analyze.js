@@ -39,6 +39,15 @@ const CORRECTION = ["wrong", "actually,", "you said", "that's not", "incorrect",
 
 const EMOJI_RE = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{1F000}-\u{1F02F}]/gu;
 
+function isRuleLine(line) {
+  const t = line.trim();
+  return (
+    /^[-*•]\s/.test(t) ||
+    /^\d+[.)]\s/.test(t) ||
+    /\b(must|never|always|required)\b/i.test(t)
+  );
+}
+
 function countPhrases(lower, phrases) {
   let n = 0;
   for (const p of phrases) {
@@ -99,14 +108,7 @@ export function computeMetrics(files) {
   // if it starts with a list marker/number, or carries must/never/always/
   // required. Bare "don't"/"do not" in running prose does NOT count — it's
   // too common in normal sentences to be a rule signal.
-  const ruleLines = lines.filter((l) => {
-    const t = l.trim();
-    return (
-      /^[-*•]\s/.test(t) ||
-      /^\d+[.)]\s/.test(t) ||
-      /\b(must|never|always|required)\b/i.test(t)
-    );
-  }).length;
+  const ruleLines = lines.filter((l) => isRuleLine(l)).length;
   const ruleRate = lineCount === 0 ? 0 : (ruleLines / lineCount) * 100;
 
   return {
@@ -244,6 +246,32 @@ const EXHIBIT_PHRASES = {
   ghost: null, // Ghost is an absence — there is no line to quote.
 };
 
+/**
+ * Second-chance exhibit sources, tried only when a top category's primary
+ * phrases find no quotable line. Every source is still a VERBATIM line from
+ * the user's own scrubbed text — never invented, never paraphrased.
+ *
+ * - phrases: more signal words that support the charge (praise lines back
+ *   Nicest, task words back Power User, feelings back Creepiest).
+ * - ruleLines: a line that reads like a rule ("Never…", "Always…", a list
+ *   item) — the paper trail behind Paranoid and Power User.
+ * - startsWith: a line that OPENS with a command word — the blunt orders
+ *   behind Meanest.
+ * - emphatic: a line ending in "!" or carrying an emoji — the raised voice
+ *   behind Banter.
+ */
+const EXHIBIT_FALLBACK = {
+  unplugged: { phrases: TRUST_NEG },
+  meanest: { startsWith: IMPERATIVE_STARTERS },
+  nicest: { phrases: TRUST_POS },
+  creepiest: { phrases: FEELINGS },
+  paranoid: { ruleLines: true },
+  banter: { emphatic: true },
+  power: { phrases: TASK_WORDS, ruleLines: true, ruleMustContain: TASK_WORDS },
+  favorite: { phrases: POLITE },
+  ghost: null,
+};
+
 function phraseRe(phrase) {
   return new RegExp(`\\b${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
 }
@@ -324,6 +352,51 @@ function findExhibitLine(files, phrases, used) {
   return null;
 }
 
+/**
+ * First unused line that reads like a rule (list item, must/never/always).
+ * Rules carrying a must/never/always/required are preferred over bare list
+ * items, and when `mustContain` phrases are given, only rules containing
+ * one of them are considered — a rule about the todo list is better evidence
+ * for Power User than a rule about being helpful.
+ */
+function findRuleLine(files, used, mustContain) {
+  const candidates = [];
+  for (const f of files) {
+    for (const raw of f.text.split("\n")) {
+      if (!isRuleLine(raw)) continue;
+      // Exhibits need a line that LOOKS like a rule, not running prose that
+      // happens to contain "always" ("mom calls every Sunday and always
+      // answers" is not a rule, whatever the counter says).
+      const t = raw.trim();
+      const looksLikeRule =
+        /^[-*•]\s/.test(t) || /^\d+[.)]\s/.test(t) || /\b(must|never|required)\b/i.test(t);
+      if (!looksLikeRule) continue;
+      const s = cleanSentence(raw);
+      if (used.has(s)) continue;
+      if (s.length < 10 || s.length > 240) continue;
+      if (s.includes("[REDACTED")) continue;
+      if (mustContain && !mustContain.some((p) => phraseRe(p).test(s))) continue;
+      candidates.push({ quote: s, source: f.name });
+    }
+  }
+  candidates.sort((a, b) => {
+    const strong = (q) => /\b(must|never|always|required)\b/i.test(q) ? 0 : 1;
+    return strong(a.quote) - strong(b.quote);
+  });
+  return candidates[0] || null;
+}
+
+/** First unused quotable sentence matching a predicate (command open, emphasis). */
+function findPredicateLine(files, pred, used) {
+  for (const f of files) {
+    for (const sentence of quotableSentences(f.text)) {
+      if (used.has(sentence)) continue;
+      if (pred(sentence)) return { quote: sentence, source: f.name };
+    }
+  }
+  return null;
+}
+
 /** Up to one verbatim exhibit per top category (max 3). */
 export function extractExhibits(files, scores) {
   const top = Object.entries(scores)
@@ -332,9 +405,28 @@ export function extractExhibits(files, scores) {
   const exhibits = [];
   const used = new Set();
   for (const [key] of top) {
+    let found = null;
     const phrases = EXHIBIT_PHRASES[key];
-    if (!phrases) continue;
-    const found = findExhibitLine(files, phrases, used);
+    if (phrases) found = findExhibitLine(files, phrases, used);
+    if (!found) {
+      const fb = EXHIBIT_FALLBACK[key];
+      // Rule lines first: a written rule is stronger evidence than a single
+      // keyword (a "meeting" in a personal aside proves nothing).
+      if (fb?.ruleLines) found = findRuleLine(files, used, fb.ruleMustContain);
+      if (!found && fb?.phrases) found = findExhibitLine(files, fb.phrases, used);
+      if (!found && fb?.startsWith) {
+        const starters = fb.startsWith;
+        found = findPredicateLine(
+          files,
+          (s) => starters.some((p) => s.toLowerCase().startsWith(p)),
+          used
+        );
+      }
+      if (!found && fb?.emphatic) {
+        // String.match with a global regex ignores lastIndex; RegExp.test would not.
+        found = findPredicateLine(files, (s) => /!$/.test(s) || !!s.match(EMOJI_RE), used);
+      }
+    }
     if (found) {
       used.add(found.quote);
       exhibits.push({

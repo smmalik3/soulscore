@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import JSZip from "jszip";
 import { analyzeFiles } from "./lib/analyze";
 import { scrubFiles } from "./lib/scrub";
+import { checkInput } from "./lib/inputCheck";
 import {
   consumeAuthHash,
   getAuth,
@@ -13,6 +14,7 @@ import {
 import ReportCard from "./components/ReportCard";
 import Leaderboard from "./components/Leaderboard";
 import AuthPanel from "./components/AuthPanel";
+import { HowItWorks, Privacy } from "./components/TrustPages";
 
 import soulRaw from "./sample/soul.md?raw";
 import identityRaw from "./sample/identity.md?raw";
@@ -42,13 +44,14 @@ function deliberationSteps(files) {
 }
 
 export default function App() {
-  const [view, setView] = useState("analyze"); // analyze | leaderboard
+  const [view, setView] = useState("analyze"); // analyze | leaderboard | how-it-works | privacy
   const [tab, setTab] = useState("paste"); // paste | upload | zip
   const [pasteText, setPasteText] = useState("");
   const [files, setFiles] = useState([]);
   const [handle, setHandle] = useState("");
   const [result, setResult] = useState(null);
   const [scrubSummary, setScrubSummary] = useState(null);
+  const [inputNotes, setInputNotes] = useState([]);
   const [verified, setVerified] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [delibSteps, setDelibSteps] = useState([]);
@@ -64,6 +67,11 @@ export default function App() {
     setAuth(fromHash || getAuth());
   }, []);
 
+  // Trust pages and the docket start at the top, not mid-scroll.
+  useEffect(() => {
+    window.scrollTo({ top: 0 });
+  }, [view]);
+
   useEffect(() => () => {
     if (delibTimer.current) clearInterval(delibTimer.current);
   }, []);
@@ -72,6 +80,15 @@ export default function App() {
     if (tab === "paste") return pasteText.trim().length > 20;
     return files.length > 0;
   }, [tab, pasteText, files]);
+
+  const pasteWords = useMemo(
+    () => (pasteText.trim() ? pasteText.trim().split(/\s+/).length : 0),
+    [pasteText]
+  );
+  const uploadWords = useMemo(
+    () => files.reduce((n, f) => n + (f.text.trim() ? f.text.trim().split(/\s+/).length : 0), 0),
+    [files]
+  );
 
   async function collectFiles() {
     if (tab === "paste") {
@@ -127,9 +144,12 @@ export default function App() {
     setResult(null);
     const inputFiles = await collectFiles();
     if (inputFiles.length === 0 || inputFiles.every((f) => f.text.trim().length < 20)) {
-      setError("Paste or upload at least a few lines of file text first.");
+      setError("The court needs more than that — at least a few lines of file text (ideally 100+ words). Paste the whole file if you can.");
       return;
     }
+    // UI-layer input notes only (thin paste, mostly code, non-Latin script).
+    // Scores are untouched.
+    setInputNotes(checkInput(inputFiles).notes);
     const scrubbed = scrubFiles(inputFiles);
     setScrubSummary(scrubbed.summary);
     setVerified(tab !== "paste");
@@ -188,7 +208,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-ink text-parchment paper-grain paper-grain-dark">
       <header className="sticky top-0 z-40 border-b border-brass/30 bg-ink/95 backdrop-blur">
-        <div className="mx-auto flex max-w-6xl items-center justify-between px-3 py-3">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-3 gap-y-2 px-3 py-3">
           <button onClick={() => setView("analyze")} className="flex shrink-0 items-center gap-2.5">
             <span className="flex h-9 w-9 items-center justify-center rounded-full bg-seal font-display text-lg font-black text-parchment ring-2 ring-seal-dark ring-offset-2 ring-offset-ink">
               S
@@ -203,23 +223,25 @@ export default function App() {
           <nav className="flex items-center gap-1 sm:gap-4">
             <button
               onClick={() => setView("analyze")}
-              className={`rounded-none border-b-2 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-widest ${
+              className={`whitespace-nowrap rounded-none border-b-2 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-widest ${
                 view === "analyze"
                   ? "border-brass text-brass-bright"
                   : "border-transparent text-parchment/70 hover:text-parchment"
               }`}
             >
-              Submit Evidence
+              <span className="sm:hidden">Evidence</span>
+              <span className="hidden sm:inline">Submit Evidence</span>
             </button>
             <button
               onClick={() => setView("leaderboard")}
-              className={`rounded-none border-b-2 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-widest ${
+              className={`whitespace-nowrap rounded-none border-b-2 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-widest ${
                 view === "leaderboard"
                   ? "border-brass text-brass-bright"
                   : "border-transparent text-parchment/70 hover:text-parchment"
               }`}
             >
-              The Docket
+              <span className="sm:hidden">Docket</span>
+              <span className="hidden sm:inline">The Docket</span>
             </button>
             {auth ? (
               <span className="flex items-center gap-2">
@@ -231,7 +253,7 @@ export default function App() {
                     signOut();
                     setAuth(null);
                   }}
-                  className="border border-parchment/25 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-widest hover:border-brass hover:text-brass-bright"
+                  className="whitespace-nowrap border border-parchment/25 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-widest hover:border-brass hover:text-brass-bright"
                 >
                   Sign out
                 </button>
@@ -239,7 +261,7 @@ export default function App() {
             ) : (
               <button
                 onClick={() => setShowAuth(true)}
-                className="bg-brass px-4 py-1.5 font-mono text-xs font-bold uppercase tracking-widest text-ink hover:bg-brass-bright"
+                className="whitespace-nowrap bg-brass px-4 py-1.5 font-mono text-xs font-bold uppercase tracking-widest text-ink hover:bg-brass-bright"
               >
                 Sign in
               </button>
@@ -378,13 +400,22 @@ export default function App() {
                 </div>
 
                 {tab === "paste" && (
-                  <textarea
-                    value={pasteText}
-                    onChange={(e) => setPasteText(e.target.value)}
-                    rows={10}
-                    placeholder={"Paste your soul.md, identity.md, AGENTS.md or memory.md here…\n\nTip: paste the whole file. The more words, the fairer the trial."}
-                    className="mt-4 w-full border border-ink-on-paper/30 bg-paper p-4 font-mono text-sm text-ink-on-paper placeholder:text-ink-on-paper/40 focus:border-brass-dim focus:outline-none"
-                  />
+                  <>
+                    <textarea
+                      value={pasteText}
+                      onChange={(e) => setPasteText(e.target.value)}
+                      rows={10}
+                      placeholder={"Paste your soul.md, identity.md, AGENTS.md or memory.md here…\n\nTip: paste the whole file. The more words, the fairer the trial."}
+                      className="mt-4 w-full border border-ink-on-paper/30 bg-paper p-4 font-mono text-sm text-ink-on-paper placeholder:text-ink-on-paper/40 focus:border-brass-dim focus:outline-none"
+                    />
+                    {pasteWords > 0 && (
+                      <p className="mt-2 font-mono text-xs text-ink-on-paper-soft">
+                        {pasteWords.toLocaleString()} words on the record
+                        {pasteWords < 100 &&
+                          " — the court prefers at least 100 for a fair trial. Paste the whole file if you can."}
+                      </p>
+                    )}
+                  </>
                 )}
 
                 {tab === "upload" && (
@@ -407,6 +438,12 @@ export default function App() {
                           </li>
                         ))}
                       </ul>
+                    )}
+                    {files.length > 0 && (
+                      <p className="mt-2 font-mono text-xs text-ink-on-paper-soft">
+                        {uploadWords.toLocaleString()} words across {files.length} file{files.length === 1 ? "" : "s"}
+                        {uploadWords < 100 && " — the court prefers at least 100 for a fair trial."}
+                      </p>
                     )}
                   </div>
                 )}
@@ -431,6 +468,12 @@ export default function App() {
                           </li>
                         ))}
                       </ul>
+                    )}
+                    {files.length > 0 && (
+                      <p className="mt-2 font-mono text-xs text-ink-on-paper-soft">
+                        {uploadWords.toLocaleString()} words across {files.length} file{files.length === 1 ? "" : "s"}
+                        {uploadWords < 100 && " — the court prefers at least 100 for a fair trial."}
+                      </p>
                     )}
                   </div>
                 )}
@@ -513,6 +556,21 @@ export default function App() {
 
             {verdictNote && <p className="mt-4 text-center font-mono text-sm text-parchment/60">{verdictNote}</p>}
 
+            {result && inputNotes.length > 0 && (
+              <section className="mt-6">
+                <div className="border border-brass/40 bg-brass/10 p-4">
+                  <p className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-brass-bright">
+                    A note from the clerk, before the verdict is read
+                  </p>
+                  <ul className="mt-1.5 space-y-1 font-mono text-sm leading-relaxed text-parchment/85">
+                    {inputNotes.map((n, i) => (
+                      <li key={i}>• {n}</li>
+                    ))}
+                  </ul>
+                </div>
+              </section>
+            )}
+
             {result && (
               <section id="verdict" className="mt-8 scroll-mt-24">
                 <ReportCard
@@ -529,6 +587,10 @@ export default function App() {
         )}
 
         {view === "leaderboard" && <div className="pt-10"><Leaderboard auth={auth} onSignIn={() => setShowAuth(true)} /></div>}
+
+        {view === "how-it-works" && <HowItWorks onBack={() => setView("analyze")} />}
+
+        {view === "privacy" && <Privacy onBack={() => setView("analyze")} />}
       </main>
 
       <footer className="border-t border-brass/25 py-8">
@@ -540,6 +602,17 @@ export default function App() {
             sentence is a joke, not a diagnosis — and the docket is opt-in, pseudonymous, and
             scores-only.
             {isBackendConfigured() ? " Backend connected." : " Demo mode: backend not connected yet."}
+          </p>
+          <p className="mt-4 flex flex-wrap gap-x-6 gap-y-2 font-mono text-xs font-semibold uppercase tracking-widest">
+            <button onClick={() => setView("how-it-works")} className="text-brass-bright hover:text-brass">
+              How scores work →
+            </button>
+            <button onClick={() => setView("privacy")} className="text-brass-bright hover:text-brass">
+              Privacy →
+            </button>
+            <button onClick={() => setView("leaderboard")} className="text-brass-bright hover:text-brass">
+              The Docket →
+            </button>
           </p>
         </div>
       </footer>

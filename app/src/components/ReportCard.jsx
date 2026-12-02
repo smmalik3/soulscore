@@ -234,28 +234,37 @@ export default function ReportCard({ result, handle, verified, onSubmit, auth, o
         </div>
 
         {/* Exhibits — verbatim lines from the user's own files */}
-        {exhibits.length > 0 && (
-          <div className="mt-7">
-            <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.3em] text-seal">
-              Evidence on the record
+        <div className="mt-7">
+          <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.3em] text-seal">
+            Evidence on the record
+          </p>
+          {exhibits.length > 0 ? (
+            <>
+              <div className="mt-3 space-y-3">
+                {exhibits.map((ex, i) => (
+                  <figure key={`${ex.category}-${i}`} className="border-l-4 border-brass bg-paper/70 p-3.5">
+                    <figcaption className="font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-brass-dim">
+                      Exhibit {String.fromCharCode(65 + i)} — {ex.label} · from {ex.source}
+                    </figcaption>
+                    <blockquote className="mt-1.5 font-display text-lg italic leading-snug text-ink-on-paper">
+                      “{ex.quote}”
+                    </blockquote>
+                  </figure>
+                ))}
+              </div>
+              <p className="mt-2 font-mono text-xs text-ink-on-paper-soft">
+                Verbatim lines from your files, as submitted. Nothing here was written by the court.
+              </p>
+            </>
+          ) : null}
+          {exhibits.length < 3 && (
+            <p className="mt-3 border border-brass/40 bg-brass/10 px-3.5 py-2.5 font-mono text-xs leading-relaxed text-ink-on-paper">
+              {exhibits.length === 0
+                ? "No exhibits entered into the record — the file was thin on quotable evidence. The scores still stand; the court simply had nothing to quote."
+                : `Only Exhibit${exhibits.length > 1 ? "s A–" + String.fromCharCode(64 + exhibits.length) : " A"} made it into the record — the file was thin on quotable evidence. The scores still stand; the court just had less to quote.`}
             </p>
-            <div className="mt-3 space-y-3">
-              {exhibits.map((ex, i) => (
-                <figure key={`${ex.category}-${i}`} className="border-l-4 border-brass bg-paper/70 p-3.5">
-                  <figcaption className="font-mono text-[11px] font-bold uppercase tracking-[0.2em] text-brass-dim">
-                    Exhibit {String.fromCharCode(65 + i)} — {ex.label} · from {ex.source}
-                  </figcaption>
-                  <blockquote className="mt-1.5 font-display text-lg italic leading-snug text-ink-on-paper">
-                    “{ex.quote}”
-                  </blockquote>
-                </figure>
-              ))}
-            </div>
-            <p className="mt-2 font-mono text-xs text-ink-on-paper-soft">
-              Verbatim lines from your files, as submitted. Nothing here was written by the court.
-            </p>
-          </div>
-        )}
+          )}
+        </div>
 
         {/* Sentencing + stamp */}
         <div className="relative mt-7 border-t-2 border-ink-on-paper/70 pt-5">
@@ -268,7 +277,7 @@ export default function ReportCard({ result, handle, verified, onSubmit, auth, o
               ? "Sentence handed down by AWS Bedrock (Claude)."
               : "Template sentence — deterministic, from your scores. Connect the backend for an LLM sentence."}
           </p>
-          <div className="stamp stamp-slam absolute right-2 top-5 px-3 py-1 text-lg sm:right-6 sm:text-xl">
+          <div className="stamp stamp-slam px-3 py-1 text-lg max-sm:ml-auto max-sm:mt-4 max-sm:w-max sm:absolute sm:right-6 sm:top-5 sm:text-xl">
             {stamp.text}
             <span className="mt-0.5 block font-mono text-[9px] font-semibold normal-case tracking-[0.14em]">
               {stamp.sub}
