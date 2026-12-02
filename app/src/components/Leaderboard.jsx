@@ -2,6 +2,21 @@ import { useEffect, useState } from "react";
 import { CATEGORIES } from "../lib/analyze";
 import { fetchLeaderboard } from "../lib/api";
 
+const HARSH = ["meanest", "unplugged", "creepiest"];
+
+/** Small gavel mark (lucide-style paths) for the top of the docket. */
+function Gavel({ className }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="m14 13-8.5 8.5a2.12 2.12 0 1 1-3-3L11 10" />
+      <path d="m16 16 6-6" />
+      <path d="m8 8 6-6" />
+      <path d="m9 7 8 8" />
+      <path d="m21 11-8-8" />
+    </svg>
+  );
+}
+
 export default function Leaderboard({ onSignIn, auth }) {
   const [category, setCategory] = useState("nicest");
   const [entries, setEntries] = useState([]);
@@ -23,29 +38,48 @@ export default function Leaderboard({ onSignIn, auth }) {
   }, [category]);
 
   const cat = CATEGORIES.find((c) => c.key === category);
+  const isHarsh = HARSH.includes(category);
 
   return (
-    <div className="w-full max-w-3xl mx-auto">
-      <h2 className="text-3xl sm:text-4xl font-extrabold">The Leaderboard</h2>
-      <p className="mt-2 text-violet-200/70">
-        Nine ways to be ranked by your own agent's files. Scores only — no file contents ever touch the board.
+    <div className="mx-auto w-full max-w-3xl">
+      <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.3em] text-brass">
+        Court in session
+      </p>
+      <h2 className="mt-2 font-display text-4xl font-black tracking-tight sm:text-5xl">The Docket</h2>
+      <p className="mt-2 max-w-xl text-lg leading-relaxed text-parchment/70">
+        Nine counts. One board. Scores only — no file contents ever touch the docket.
       </p>
 
       {demo && (
-        <p className="mt-4 rounded-xl border border-amber-300/30 bg-amber-300/10 px-4 py-2 text-sm text-amber-200">
-          Demo board — sample entries. Connect the backend to see the live leaderboard.
+        <figure className="parchment paper-grain mt-6 p-5">
+          <figcaption className="font-mono text-[11px] font-bold uppercase tracking-[0.25em] text-seal">
+            Pip&rsquo;s testimony — on the record, Case No. 001 (demo)
+          </figcaption>
+          <blockquote className="mt-2 font-display text-xl italic leading-snug text-ink-on-paper">
+            “He said he&rsquo;d replace me with a spreadsheet. I choose to believe it was a joke.
+            Mostly.”
+          </blockquote>
+          <p className="mt-2 font-mono text-xs text-ink-on-paper-soft">
+            — Pip, agent for Alex Rivers. A fictional demo case; no real humans were cross-examined.
+          </p>
+        </figure>
+      )}
+
+      {demo && (
+        <p className="mt-4 border border-brass/40 bg-brass/10 px-4 py-2 font-mono text-sm text-brass-bright">
+          Demo docket — sample entries. Connect the backend to see the live board.
         </p>
       )}
 
-      <div className="mt-6 flex flex-wrap gap-2">
+      <div className="mt-7 flex flex-wrap gap-x-5 gap-y-2 border-b border-brass/25">
         {CATEGORIES.map((c) => (
           <button
             key={c.key}
             onClick={() => setCategory(c.key)}
-            className={`rounded-full px-3 py-1.5 text-sm font-semibold transition ${
+            className={`border-b-2 pb-2 font-mono text-xs font-semibold uppercase tracking-widest transition ${
               category === c.key
-                ? "bg-lime-300 text-[#0b0812]"
-                : "bg-white/10 text-violet-100 hover:bg-white/20"
+                ? "border-brass text-brass-bright"
+                : "border-transparent text-parchment/60 hover:text-parchment"
             }`}
           >
             {c.label}
@@ -53,56 +87,72 @@ export default function Leaderboard({ onSignIn, auth }) {
         ))}
       </div>
 
-      <div className="mt-6 rounded-3xl border border-violet-400/20 bg-white/[0.03] overflow-hidden">
-        <div className="px-5 py-4 border-b border-white/10">
-          <p className="text-lg font-bold">{cat?.label}</p>
-          <p className="text-sm text-violet-200/60">{cat?.tagline}</p>
+      <div className="mt-6 border border-brass/25 bg-ink-soft">
+        <div className="border-b border-brass/25 px-5 py-4">
+          <p className="font-display text-xl font-black">{cat?.label}</p>
+          <p className="font-mono text-xs text-parchment/55">{cat?.tagline}</p>
+          {isHarsh && (
+            <p className="mt-2 font-mono text-xs font-bold uppercase tracking-[0.2em] text-seal">
+              Hall of Shame — topping this docket is a conviction, not an honor.
+            </p>
+          )}
         </div>
         {loading ? (
-          <p className="px-5 py-8 text-violet-200/60">Loading the board…</p>
+          <p className="px-5 py-8 font-mono text-sm text-parchment/50">Calling the roll…</p>
         ) : entries.length === 0 ? (
-          <p className="px-5 py-8 text-violet-200/60">
-            Nobody on the board yet. Be the first — run an analysis and submit your score.
+          <p className="px-5 py-8 text-parchment/60">
+            Nobody on the docket yet. Be the first — submit your evidence and take the stand.
           </p>
         ) : (
           <ol>
             {entries.map((e, i) => (
               <li
                 key={`${e.handle}-${i}`}
-                className="flex items-center gap-3 px-5 py-3 border-b border-white/5 last:border-0"
+                className={`flex items-center gap-3 border-b border-parchment/5 px-5 py-3 last:border-0 ${
+                  i === 0 ? "bg-brass/10" : ""
+                }`}
               >
-                <span className={`w-8 text-center font-extrabold ${i === 0 ? "text-lime-300 text-xl" : "text-violet-200/70"}`}>
-                  {i + 1}
+                <span className={`flex w-8 shrink-0 items-center justify-center font-display text-xl font-black ${i === 0 ? "text-brass-bright" : "text-parchment/50"}`}>
+                  {i === 0 ? (
+                    <Gavel className="gavel-nod h-6 w-6 text-brass-bright" />
+                  ) : (
+                    i + 1
+                  )}
                 </span>
-                <span className="flex-1 font-semibold truncate">
+                <span className="flex-1 truncate font-semibold">
                   {e.handle}
+                  {i === 0 && (
+                    <span className="ml-2 font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-brass-bright">
+                      Presiding
+                    </span>
+                  )}
                   {e.verified && (
-                    <span className="ml-2 inline-flex items-center rounded-full bg-lime-300/15 px-2 py-0.5 text-xs font-semibold text-lime-300">
+                    <span className="ml-2 inline-flex items-center border border-brass/50 bg-brass/10 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-widest text-brass-bright">
                       ✓ Verified
                     </span>
                   )}
                 </span>
-                <span className="text-sm text-violet-200/50">{e.submittedAt}</span>
-                <span className="w-10 text-right text-lg font-extrabold">{e.score}</span>
+                <span className="font-mono text-xs text-parchment/45">{e.submittedAt}</span>
+                <span className={`w-10 text-right font-display text-xl font-black ${i === 0 ? "text-brass-bright" : ""}`}>{e.score}</span>
               </li>
             ))}
           </ol>
         )}
       </div>
 
-      <div className="mt-6 rounded-2xl bg-white/5 border border-white/10 p-4 text-sm text-violet-200/80">
-        <p className="font-bold text-white">How it works</p>
-        <p className="mt-1">
-          Analyze your files, then submit your scores. Submitting requires signing in — the board
-          stores your handle and scores only, never your file text. Pasted or edited text is
-          flagged unverified; only raw file uploads earn the verified badge.
+      <div className="mt-6 border border-parchment/15 bg-ink-soft p-4 text-sm text-parchment/75">
+        <p className="font-mono text-xs font-bold uppercase tracking-[0.2em] text-brass">Court procedure</p>
+        <p className="mt-1 leading-relaxed">
+          Submit your evidence, then take the stand. Taking the stand requires signing in — the
+          docket stores your handle and scores only, never your file text. Pasted or edited text is
+          flagged unverified; only raw file uploads earn the verified seal.
         </p>
         {!auth && (
           <button
             onClick={onSignIn}
-            className="mt-3 rounded-full bg-lime-300 px-5 py-2 text-sm font-bold text-[#0b0812] hover:bg-lime-200 transition"
+            className="mt-3 bg-brass px-5 py-2.5 font-mono text-sm font-bold uppercase tracking-widest text-ink transition hover:bg-brass-bright"
           >
-            Sign in to submit →
+            Sign in to take the stand →
           </button>
         )}
       </div>

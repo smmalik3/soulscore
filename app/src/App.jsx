@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import JSZip from "jszip";
 import { analyzeFiles } from "./lib/analyze";
 import { scrubFiles } from "./lib/scrub";
@@ -28,6 +28,19 @@ const DEMO_FILES = [
 
 const ACCEPTED = [".md", ".txt", ".markdown"];
 
+/** The jury's deliberation, read out one line at a time. */
+function deliberationSteps(files) {
+  const names = files.map((f) => f.name);
+  const agentsName = names.find((n) => /agent/i.test(n)) || "your AGENTS.md";
+  const soulName = names.find((n) => /soul/i.test(n)) || "the soul file";
+  return [
+    "Hearing testimony…",
+    `Cross-examining ${agentsName}…`,
+    `Reading ${soulName} into the record…`,
+    "The jury deliberates…",
+  ];
+}
+
 export default function App() {
   const [view, setView] = useState("analyze"); // analyze | leaderboard
   const [tab, setTab] = useState("paste"); // paste | upload | zip
@@ -38,14 +51,21 @@ export default function App() {
   const [scrubSummary, setScrubSummary] = useState(null);
   const [verified, setVerified] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const [delibSteps, setDelibSteps] = useState([]);
+  const [delibStep, setDelibStep] = useState(0);
   const [verdictNote, setVerdictNote] = useState("");
   const [auth, setAuth] = useState(null);
   const [showAuth, setShowAuth] = useState(false);
   const [error, setError] = useState("");
+  const delibTimer = useRef(null);
 
   useEffect(() => {
     const fromHash = consumeAuthHash();
     setAuth(fromHash || getAuth());
+  }, []);
+
+  useEffect(() => () => {
+    if (delibTimer.current) clearInterval(delibTimer.current);
   }, []);
 
   const hasInput = useMemo(() => {
@@ -103,38 +123,52 @@ export default function App() {
 
   async function runAnalysis() {
     setError("");
-    setAnalyzing(true);
     setVerdictNote("");
-    try {
-      const inputFiles = await collectFiles();
-      if (inputFiles.length === 0 || inputFiles.every((f) => f.text.trim().length < 20)) {
-        setError("Paste or upload at least a few lines of file text first.");
-        setAnalyzing(false);
-        return;
-      }
-      const scrubbed = scrubFiles(inputFiles);
-      setScrubSummary(scrubbed.summary);
-      setVerified(tab !== "paste");
-      const analysis = analyzeFiles(scrubbed.files);
-      setResult(analysis);
+    setResult(null);
+    const inputFiles = await collectFiles();
+    if (inputFiles.length === 0 || inputFiles.every((f) => f.text.trim().length < 20)) {
+      setError("Paste or upload at least a few lines of file text first.");
+      return;
+    }
+    const scrubbed = scrubFiles(inputFiles);
+    setScrubSummary(scrubbed.summary);
+    setVerified(tab !== "paste");
+    const analysis = analyzeFiles(scrubbed.files);
 
-      // Optional LLM verdict from the backend (Bedrock). Template stays if
-      // the backend is absent or the call fails — never block on it.
-      if (isBackendConfigured()) {
-        setVerdictNote("Asking the LLM for its verdict…");
-        const llm = await requestVerdict(analysis);
-        if (llm) {
-          setResult((prev) =>
-            prev ? { ...prev, verdict: llm.verdict, roast: llm.roast, roastSource: llm.source } : prev
-          );
-          setVerdictNote("");
-        } else {
-          setVerdictNote("LLM verdict unavailable — showing the deterministic template verdict.");
+    // The jury deliberates: read the steps out one at a time, then the verdict.
+    const steps = deliberationSteps(inputFiles);
+    setDelibSteps(steps);
+    setDelibStep(0);
+    setAnalyzing(true);
+    let i = 0;
+    delibTimer.current = setInterval(() => {
+      i += 1;
+      if (i < steps.length) {
+        setDelibStep(i);
+      } else {
+        clearInterval(delibTimer.current);
+        delibTimer.current = null;
+        setResult(analysis);
+        setAnalyzing(false);
+        document.getElementById("verdict")?.scrollIntoView({ behavior: "smooth", block: "start" });
+
+        // Optional LLM verdict from the backend (Bedrock). Template stays if
+        // the backend is absent or the call fails — never block on it.
+        if (isBackendConfigured()) {
+          setVerdictNote("Asking the LLM for its verdict…");
+          requestVerdict(analysis).then((llm) => {
+            if (llm) {
+              setResult((prev) =>
+                prev ? { ...prev, verdict: llm.verdict, roast: llm.roast, roastSource: llm.source } : prev
+              );
+              setVerdictNote("");
+            } else {
+              setVerdictNote("LLM verdict unavailable — showing the deterministic template verdict.");
+            }
+          });
         }
       }
-    } finally {
-      setAnalyzing(false);
-    }
+    }, 700);
   }
 
   async function handleSubmit() {
@@ -152,35 +186,52 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-screen bg-[#0b0812] text-[#f3f0fa]">
-      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0b0812]/90 backdrop-blur">
+    <div className="min-h-screen bg-ink text-parchment paper-grain paper-grain-dark">
+      <header className="sticky top-0 z-40 border-b border-brass/30 bg-ink/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-3 py-3">
-          <button onClick={() => setView("analyze")} className="flex shrink-0 items-center gap-2">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-lime-300 text-xl font-black text-[#0b0812]">S</span>
-            <span className="hidden min-[420px]:inline text-xl font-extrabold tracking-tight">SoulScore</span>
+          <button onClick={() => setView("analyze")} className="flex shrink-0 items-center gap-2.5">
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-seal font-display text-lg font-black text-parchment ring-2 ring-seal-dark ring-offset-2 ring-offset-ink">
+              S
+            </span>
+            <span className="text-left leading-none">
+              <span className="block font-display text-xl font-black tracking-tight">SoulScore</span>
+              <span className="mt-0.5 block font-mono text-[9px] uppercase tracking-[0.22em] text-brass">
+                Court of Agent Affairs
+              </span>
+            </span>
           </button>
           <nav className="flex items-center gap-1 sm:gap-4">
             <button
               onClick={() => setView("analyze")}
-              className={`rounded-full px-3 py-1.5 text-sm font-semibold ${view === "analyze" ? "bg-white text-[#0b0812]" : "text-violet-100 hover:bg-white/10"}`}
+              className={`rounded-none border-b-2 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-widest ${
+                view === "analyze"
+                  ? "border-brass text-brass-bright"
+                  : "border-transparent text-parchment/70 hover:text-parchment"
+              }`}
             >
-              Analyze
+              Submit Evidence
             </button>
             <button
               onClick={() => setView("leaderboard")}
-              className={`rounded-full px-3 py-1.5 text-sm font-semibold ${view === "leaderboard" ? "bg-white text-[#0b0812]" : "text-violet-100 hover:bg-white/10"}`}
+              className={`rounded-none border-b-2 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-widest ${
+                view === "leaderboard"
+                  ? "border-brass text-brass-bright"
+                  : "border-transparent text-parchment/70 hover:text-parchment"
+              }`}
             >
-              Leaderboard
+              The Docket
             </button>
             {auth ? (
               <span className="flex items-center gap-2">
-                <span className="hidden sm:inline max-w-40 truncate text-sm text-violet-200/80">{auth.email}</span>
+                <span className="hidden max-w-40 truncate font-mono text-xs text-parchment/60 sm:inline">
+                  {auth.email}
+                </span>
                 <button
                   onClick={() => {
                     signOut();
                     setAuth(null);
                   }}
-                  className="rounded-full bg-white/10 px-3 py-1.5 text-sm font-semibold hover:bg-white/20"
+                  className="border border-parchment/25 px-3 py-1.5 font-mono text-xs font-semibold uppercase tracking-widest hover:border-brass hover:text-brass-bright"
                 >
                   Sign out
                 </button>
@@ -188,7 +239,7 @@ export default function App() {
             ) : (
               <button
                 onClick={() => setShowAuth(true)}
-                className="rounded-full bg-lime-300 px-4 py-1.5 text-sm font-bold text-[#0b0812] hover:bg-lime-200"
+                className="bg-brass px-4 py-1.5 font-mono text-xs font-bold uppercase tracking-widest text-ink hover:bg-brass-bright"
               >
                 Sign in
               </button>
@@ -200,53 +251,107 @@ export default function App() {
       <main className="mx-auto max-w-6xl px-4 pb-20">
         {view === "analyze" && (
           <>
-            <section className="pt-10 sm:pt-16 text-center">
-              <p className="text-xs font-bold tracking-[0.3em] text-lime-300">SPOTIFY WRAPPED FOR YOUR AI RELATIONSHIP</p>
-              <h1 className="mx-auto mt-4 max-w-3xl text-4xl sm:text-6xl font-extrabold leading-[1.05] tracking-tight">
-                What does your AI <span className="text-violet-400">really</span> think of you?
-              </h1>
-              <p className="mx-auto mt-4 max-w-2xl text-lg text-violet-200/75">
-                Paste or upload the files your AI harness writes about itself — soul.md, identity.md,
-                AGENTS.md, memory.md. Get an instant report card, a roast, and a shot at the leaderboard.
-              </p>
-              <div className="mt-6 flex flex-wrap justify-center gap-3">
-                <button
-                  onClick={() => document.getElementById("analyzer")?.scrollIntoView({ behavior: "smooth" })}
-                  className="rounded-full bg-lime-300 px-6 py-3 text-sm font-bold text-[#0b0812] hover:bg-lime-200 transition"
-                >
-                  Score my soul files →
-                </button>
-                <button
-                  onClick={loadDemo}
-                  className="rounded-full bg-white/10 px-6 py-3 text-sm font-bold text-white hover:bg-white/20 transition"
-                >
-                  Try the demo files
-                </button>
+            <section className="grid items-center gap-10 pt-10 sm:pt-16 lg:grid-cols-[1.15fr_0.85fr]">
+              <div>
+                <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.3em] text-brass">
+                  Case No. 001 · In the Court of Agent Affairs
+                </p>
+                <h1 className="mt-4 font-display text-5xl font-black leading-[1.02] tracking-tight sm:text-6xl">
+                  Your agent has been{" "}
+                  <em className="text-brass-bright">keeping notes.</em>
+                </h1>
+                <p className="mt-5 max-w-xl text-lg leading-relaxed text-parchment/75">
+                  Every soul.md, identity.md, and AGENTS.md is a witness statement about you.
+                  Submit yours as evidence and the court will return the verdict: nine scores,
+                  the exhibits, and a sentence.
+                </p>
+                <div className="mt-7 flex flex-wrap gap-3">
+                  <button
+                    onClick={() => document.getElementById("analyzer")?.scrollIntoView({ behavior: "smooth" })}
+                    className="bg-brass px-6 py-3 font-mono text-sm font-bold uppercase tracking-widest text-ink transition hover:bg-brass-bright"
+                  >
+                    Submit your evidence →
+                  </button>
+                  <button
+                    onClick={loadDemo}
+                    className="border border-parchment/30 px-6 py-3 font-mono text-sm font-bold uppercase tracking-widest text-parchment transition hover:border-brass hover:text-brass-bright"
+                  >
+                    Try the demo case
+                  </button>
+                </div>
+                <p className="mt-4 font-mono text-xs leading-relaxed text-parchment/50">
+                  Analysis is anonymous and runs in your browser. Only taking the stand on the
+                  leaderboard needs an account.
+                  {!isBackendConfigured() && " Demo mode: backend not connected yet."}
+                </p>
               </div>
-              <p className="mt-4 text-xs text-violet-200/50">
-                Analysis is anonymous and runs in your browser. Only leaderboard ranking needs an account.
-                {!isBackendConfigured() && " Demo mode: backend not connected yet."}
-              </p>
+
+              <div className="relative mx-auto w-full max-w-md rotate-1">
+                <div className="parchment paper-grain p-6 sm:p-7">
+                  <p className="text-center font-mono text-[10px] font-semibold uppercase tracking-[0.3em] text-ink-on-paper-soft">
+                    In the Court of Agent Affairs
+                  </p>
+                  <h2 className="mt-2 text-center font-display text-3xl font-black tracking-tight text-ink-on-paper">
+                    Docket Sheet
+                  </h2>
+                  <div className="my-4 border-t-2 border-ink-on-paper/70" />
+                  <dl className="space-y-2.5 font-mono text-sm text-ink-on-paper">
+                    <div className="flex justify-between gap-4">
+                      <dt className="uppercase tracking-widest text-ink-on-paper-soft">Case No.</dt>
+                      <dd className="font-semibold">001</dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="uppercase tracking-widest text-ink-on-paper-soft">The Accused</dt>
+                      <dd className="font-semibold">You</dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="uppercase tracking-widest text-ink-on-paper-soft">The Witness</dt>
+                      <dd className="font-semibold">Your agent</dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="uppercase tracking-widest text-ink-on-paper-soft">Charges</dt>
+                      <dd className="font-semibold">9 counts</dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="uppercase tracking-widest text-ink-on-paper-soft">Status</dt>
+                      <dd className="font-semibold text-seal">Awaiting evidence</dd>
+                    </div>
+                  </dl>
+                  <div className="my-4 border-t border-ink-on-paper/30" />
+                  <p className="text-center font-display text-sm italic text-ink-on-paper-soft">
+                    “The files speak for themselves. Unfortunately for you, they do.”
+                  </p>
+                </div>
+                <div className="stamp absolute -right-2 -top-3 rotate-6 bg-ink/0 px-3 py-1 text-sm sm:-right-4">
+                  Exhibit A
+                </div>
+              </div>
             </section>
 
-            <section className="mt-12 grid gap-4 sm:grid-cols-3">
+            <section className="mt-14 grid gap-px border border-brass/25 bg-brass/25 sm:grid-cols-3">
               {[
-                { t: "1. Paste or upload", d: "Drop in your soul files — single files, several at once, or a zip. PII is scrubbed in your browser before anything is analyzed." },
-                { t: "2. Get your report card", d: "Nine real scores from your actual words — politeness, unplug threats, rule density, banter, and more — plus a Roast Mode verdict." },
-                { t: "3. Take the board", d: "Sign in and submit your scores. The leaderboard stores your handle and scores only. Never your file text. Ever." },
+                { n: "I", t: "Submit the evidence", d: "Drop in your soul files — single files, several at once, or a zip. PII is scrubbed in your browser before anything is read into the record." },
+                { n: "II", t: "The jury deliberates", d: "Nine real scores from your actual words — politeness, unplug threats, rule density, banter — with the lines that prove them, entered as exhibits." },
+                { n: "III", t: "The verdict is read", d: "A sentence, a stamp, and a shareable verdict sheet. Sign in to take the stand — the docket stores your handle and scores only. Never your file text. Ever." },
               ].map((s) => (
-                <div key={s.t} className="rounded-3xl border border-white/10 bg-white/[0.03] p-5">
-                  <p className="font-bold">{s.t}</p>
-                  <p className="mt-1 text-sm text-violet-200/70">{s.d}</p>
+                <div key={s.n} className="bg-ink-soft p-5">
+                  <p className="font-display text-2xl font-black text-brass">{s.n}.</p>
+                  <p className="mt-2 font-display text-lg font-bold">{s.t}</p>
+                  <p className="mt-1 text-sm leading-relaxed text-parchment/65">{s.d}</p>
                 </div>
               ))}
             </section>
 
             <section id="analyzer" className="mt-12 scroll-mt-24">
-              <div className="rounded-3xl border border-violet-400/20 bg-white/[0.03] p-5 sm:p-7">
-                <h2 className="text-2xl font-extrabold">Analyze your files</h2>
+              <div className="parchment paper-grain p-5 sm:p-7">
+                <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.3em] text-seal">
+                  Evidence locker
+                </p>
+                <h2 className="mt-1 font-display text-3xl font-black tracking-tight text-ink-on-paper">
+                  Submit your evidence
+                </h2>
 
-                <div className="mt-4 flex flex-wrap gap-2">
+                <div className="mt-5 flex flex-wrap gap-2">
                   {[
                     ["paste", "Paste text"],
                     ["upload", "Upload files"],
@@ -255,14 +360,18 @@ export default function App() {
                     <button
                       key={key}
                       onClick={() => setTab(key)}
-                      className={`rounded-full px-4 py-2 text-sm font-semibold ${tab === key ? "bg-white text-[#0b0812]" : "bg-white/10 text-violet-100 hover:bg-white/20"}`}
+                      className={`border px-4 py-2 font-mono text-xs font-semibold uppercase tracking-widest ${
+                        tab === key
+                          ? "border-ink-on-paper bg-ink-on-paper text-parchment"
+                          : "border-ink-on-paper/30 text-ink-on-paper hover:border-ink-on-paper"
+                      }`}
                     >
                       {label}
                     </button>
                   ))}
                   <button
                     onClick={loadDemo}
-                    className="rounded-full px-4 py-2 text-sm font-semibold bg-violet-500 text-white hover:bg-violet-400"
+                    className="border border-brass-dim bg-brass px-4 py-2 font-mono text-xs font-bold uppercase tracking-widest text-ink hover:bg-brass-bright"
                   >
                     Load demo files
                   </button>
@@ -273,24 +382,28 @@ export default function App() {
                     value={pasteText}
                     onChange={(e) => setPasteText(e.target.value)}
                     rows={10}
-                    placeholder={"Paste your soul.md, identity.md, AGENTS.md or memory.md here…\n\nTip: paste the whole file. The more words, the fairer the scores."}
-                    className="mt-4 w-full rounded-2xl border border-white/15 bg-black/40 p-4 font-mono text-sm text-violet-100 placeholder:text-violet-200/40 focus:outline-none focus:border-lime-300"
+                    placeholder={"Paste your soul.md, identity.md, AGENTS.md or memory.md here…\n\nTip: paste the whole file. The more words, the fairer the trial."}
+                    className="mt-4 w-full border border-ink-on-paper/30 bg-paper p-4 font-mono text-sm text-ink-on-paper placeholder:text-ink-on-paper/40 focus:border-brass-dim focus:outline-none"
                   />
                 )}
 
                 {tab === "upload" && (
                   <div className="mt-4">
-                    <label className="block rounded-2xl border-2 border-dashed border-white/20 bg-black/30 p-6 text-center cursor-pointer hover:border-lime-300/60">
-                      <span className="font-bold">Drop .md / .txt files here, or click to choose</span>
-                      <span className="block mt-1 text-sm text-violet-200/60">soul.md, identity.md, agents.md, memory.md, user.md — as many as you like</span>
+                    <label className="block cursor-pointer border-2 border-dashed border-ink-on-paper/40 bg-paper/60 p-6 text-center hover:border-brass-dim">
+                      <span className="font-display text-lg font-bold text-ink-on-paper">
+                        Drop .md / .txt files here, or click to choose
+                      </span>
+                      <span className="mt-1 block font-mono text-xs text-ink-on-paper-soft">
+                        soul.md, identity.md, agents.md, memory.md, user.md — as many as you like
+                      </span>
                       <input type="file" multiple accept=".md,.txt,.markdown" onChange={handleFilesPicked} className="hidden" />
                     </label>
                     {files.length > 0 && (
                       <ul className="mt-3 space-y-1">
                         {files.map((f, i) => (
-                          <li key={i} className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2 text-sm">
-                            <span className="truncate">{f.name} <span className="text-violet-200/50">({f.text.length.toLocaleString()} chars)</span></span>
-                            <button onClick={() => setFiles(files.filter((_, j) => j !== i))} className="text-violet-200/60 hover:text-white px-2">×</button>
+                          <li key={i} className="flex items-center justify-between bg-ink-on-paper/5 px-3 py-2 font-mono text-sm text-ink-on-paper">
+                            <span className="truncate">{f.name} <span className="text-ink-on-paper-soft">({f.text.length.toLocaleString()} chars)</span></span>
+                            <button onClick={() => setFiles(files.filter((_, j) => j !== i))} className="px-2 text-ink-on-paper-soft hover:text-seal">×</button>
                           </li>
                         ))}
                       </ul>
@@ -300,17 +413,21 @@ export default function App() {
 
                 {tab === "zip" && (
                   <div className="mt-4">
-                    <label className="block rounded-2xl border-2 border-dashed border-white/20 bg-black/30 p-6 text-center cursor-pointer hover:border-lime-300/60">
-                      <span className="font-bold">Drop a .zip of your harness files, or click to choose</span>
-                      <span className="block mt-1 text-sm text-violet-200/60">.md and .txt files inside the zip are extracted in your browser</span>
+                    <label className="block cursor-pointer border-2 border-dashed border-ink-on-paper/40 bg-paper/60 p-6 text-center hover:border-brass-dim">
+                      <span className="font-display text-lg font-bold text-ink-on-paper">
+                        Drop a .zip of your harness files, or click to choose
+                      </span>
+                      <span className="mt-1 block font-mono text-xs text-ink-on-paper-soft">
+                        .md and .txt files inside the zip are extracted in your browser
+                      </span>
                       <input type="file" accept=".zip" onChange={handleZipPicked} className="hidden" />
                     </label>
                     {files.length > 0 && (
                       <ul className="mt-3 space-y-1">
                         {files.map((f, i) => (
-                          <li key={i} className="flex items-center justify-between rounded-lg bg-white/5 px-3 py-2 text-sm">
+                          <li key={i} className="flex items-center justify-between bg-ink-on-paper/5 px-3 py-2 font-mono text-sm text-ink-on-paper">
                             <span className="truncate">{f.name}</span>
-                            <button onClick={() => setFiles(files.filter((_, j) => j !== i))} className="text-violet-200/60 hover:text-white px-2">×</button>
+                            <button onClick={() => setFiles(files.filter((_, j) => j !== i))} className="px-2 text-ink-on-paper-soft hover:text-seal">×</button>
                           </li>
                         ))}
                       </ul>
@@ -319,34 +436,37 @@ export default function App() {
                 )}
 
                 <div className="mt-4 flex flex-wrap items-end gap-3">
-                  <label className="flex-1 min-w-52">
-                    <span className="text-sm font-semibold text-violet-200/80">Leaderboard handle (optional)</span>
+                  <label className="min-w-52 flex-1">
+                    <span className="font-mono text-xs font-semibold uppercase tracking-widest text-ink-on-paper-soft">
+                      Name for the record (optional)
+                    </span>
                     <input
                       value={handle}
                       onChange={(e) => setHandle(e.target.value.slice(0, 24))}
                       placeholder="Anonymous Human"
-                      className="mt-1 w-full rounded-xl border border-white/15 bg-black/40 px-3 py-2.5 text-sm focus:outline-none focus:border-lime-300"
+                      className="mt-1 w-full border border-ink-on-paper/30 bg-paper px-3 py-2.5 text-sm text-ink-on-paper focus:border-brass-dim focus:outline-none"
                     />
                   </label>
                   <button
                     onClick={runAnalysis}
                     disabled={!hasInput || analyzing}
-                    className="rounded-full bg-lime-300 px-6 py-3 text-sm font-bold text-[#0b0812] hover:bg-lime-200 transition disabled:opacity-40 disabled:cursor-not-allowed"
+                    className="bg-seal px-6 py-3 font-mono text-sm font-bold uppercase tracking-widest text-parchment transition hover:bg-seal-dark disabled:cursor-not-allowed disabled:opacity-40"
                   >
-                    {analyzing ? "Analyzing…" : "Analyze my files"}
+                    {analyzing ? "The jury is out…" : "Call the court to order"}
                   </button>
                 </div>
 
-                {error && <p className="mt-3 text-sm text-red-400">{error}</p>}
+                {error && <p className="mt-3 font-mono text-sm text-seal">{error}</p>}
 
-                <div className="mt-4 rounded-2xl bg-white/5 border border-white/10 p-4 text-sm text-violet-200/75">
-                  <p className="font-bold text-white">Privacy, before you press the button</p>
-                  <p className="mt-1">
-                    Your files are scrubbed <strong>in this browser</strong> before analysis: emails, phone numbers,
-                    street addresses, card-like numbers, and API keys are replaced with redaction markers, and the
-                    app shows you exactly what was removed. Your raw file text never leaves this page — the
-                    leaderboard stores a handle and nine numbers, nothing else. Delete-my-data is one click, no
-                    account needed (your entry is keyed to a token in this browser).
+                <div className="mt-4 border border-ink-on-paper/20 bg-paper/60 p-4 text-sm text-ink-on-paper">
+                  <p className="font-mono text-xs font-bold uppercase tracking-[0.2em]">Chain of custody</p>
+                  <p className="mt-1 leading-relaxed">
+                    Your files are scrubbed <strong>in this browser</strong> before anything is read
+                    into the record: emails, phone numbers, street addresses, card-like numbers, and
+                    API keys are replaced with redaction markers, and the court shows you exactly
+                    what was removed. Your raw file text never leaves this page — the docket stores
+                    a handle and nine numbers, nothing else. Delete-my-data is one click, no account
+                    needed (your entry is keyed to a token in this browser).
                   </p>
                 </div>
               </div>
@@ -354,12 +474,12 @@ export default function App() {
 
             {scrubSummary && (
               <section className="mt-6">
-                <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm">
-                  <p className="font-bold">Scrub report</p>
+                <div className="border border-brass/30 bg-ink-soft p-4 font-mono text-sm">
+                  <p className="text-xs font-bold uppercase tracking-[0.2em] text-brass">Chain of custody — redactions on the record</p>
                   {scrubSummary.length === 0 ? (
-                    <p className="mt-1 text-violet-200/70">Nothing that looked like personal data was found — nothing redacted.</p>
+                    <p className="mt-1 text-parchment/70">Nothing that looked like personal data was found — nothing redacted.</p>
                   ) : (
-                    <ul className="mt-1 space-y-1 text-violet-200/80">
+                    <ul className="mt-1 space-y-1 text-parchment/80">
                       {scrubSummary.map((s) => (
                         <li key={s.type}>• {s.count} × {s.label} redacted</li>
                       ))}
@@ -369,10 +489,32 @@ export default function App() {
               </section>
             )}
 
-            {verdictNote && <p className="mt-4 text-center text-sm text-violet-200/70">{verdictNote}</p>}
+            {analyzing && (
+              <section className="mt-8">
+                <div className="border border-brass/30 bg-ink-soft p-6 sm:p-8">
+                  <p className="font-mono text-[11px] font-semibold uppercase tracking-[0.3em] text-brass">
+                    Court in session
+                  </p>
+                  <ul className="mt-4 space-y-2.5 font-mono text-sm sm:text-base">
+                    {delibSteps.map((step, i) => (
+                      <li
+                        key={step}
+                        className={`delib-in ${i < delibStep ? "text-parchment/45" : i === delibStep ? "text-brass-bright" : "text-parchment/25"}`}
+                        style={{ animationDelay: `${i * 0.05}s` }}
+                      >
+                        {i < delibStep ? "✓ " : i === delibStep ? "▸ " : "· "}
+                        {step}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </section>
+            )}
+
+            {verdictNote && <p className="mt-4 text-center font-mono text-sm text-parchment/60">{verdictNote}</p>}
 
             {result && (
-              <section className="mt-8">
+              <section id="verdict" className="mt-8 scroll-mt-24">
                 <ReportCard
                   result={result}
                   handle={handle.trim() || "Anonymous Human"}
@@ -389,12 +531,14 @@ export default function App() {
         {view === "leaderboard" && <div className="pt-10"><Leaderboard auth={auth} onSignIn={() => setShowAuth(true)} /></div>}
       </main>
 
-      <footer className="border-t border-white/10 py-8">
-        <div className="mx-auto max-w-6xl px-4 text-sm text-violet-200/60">
-          <p className="font-bold text-white">SoulScore</p>
-          <p className="mt-1">
-            Scores are computed from your words, in your browser, with the formulas on the tin. Roast Mode is
-            a joke, not a diagnosis — and the leaderboard is opt-in, pseudonymous, and scores-only.
+      <footer className="border-t border-brass/25 py-8">
+        <div className="mx-auto max-w-6xl px-4 text-sm text-parchment/55">
+          <p className="font-display text-lg font-black text-parchment">SoulScore</p>
+          <p className="font-mono text-[11px] uppercase tracking-[0.25em] text-brass">The Court of Agent Affairs</p>
+          <p className="mt-3 max-w-2xl leading-relaxed">
+            Scores are computed from your words, in your browser, with the formulas on the tin. The
+            sentence is a joke, not a diagnosis — and the docket is opt-in, pseudonymous, and
+            scores-only.
             {isBackendConfigured() ? " Backend connected." : " Demo mode: backend not connected yet."}
           </p>
         </div>

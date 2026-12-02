@@ -221,8 +221,157 @@ export function analyzeFiles(files) {
     verdict,
     roast,
     roastSource: "template",
+    exhibits: extractExhibits(files, scores),
+    stamp: verdictStamp(scores, topCategory),
     analyzedAt: new Date().toISOString(),
   };
+}
+
+// --- Evidence: real quotes from the user's own files -----------------------
+// Exhibits are VERBATIM lines from the scrubbed input — never invented.
+// Each top category looks for a line containing one of its signal phrases.
+// A category with no matching line simply gets no exhibit.
+
+const EXHIBIT_PHRASES = {
+  unplugged: UNPLUG,
+  meanest: [...CORRECTION, ...TRUST_NEG],
+  nicest: POLITE,
+  creepiest: CREEPY,
+  paranoid: PARANOID,
+  banter: BANTER,
+  power: TECH,
+  favorite: TRUST_POS,
+  ghost: null, // Ghost is an absence — there is no line to quote.
+};
+
+function phraseRe(phrase) {
+  return new RegExp(`\\b${phrase.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i");
+}
+
+function cleanSentence(raw) {
+  return raw
+    .trim()
+    .replace(/^[-*•\d.)\s]+/, "")
+    .replace(/^["“]+|["”]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Split a file's text into quotable sentences. Wrapped prose lines are
+ * joined back into their paragraph first, so a quote never ends mid-sentence
+ * at a line wrap; list items and headers stay their own lines.
+ */
+function quotableSentences(text) {
+  const rawLines = text.split("\n");
+  const logical = [];
+  let buf = "";
+  const flush = () => {
+    if (buf) logical.push(buf);
+    buf = "";
+  };
+  for (const r of rawLines) {
+    const t = r.trim();
+    if (!t) {
+      flush();
+      continue;
+    }
+    if (/^#{1,6}\s/.test(t) || /^```/.test(t)) {
+      // Headers and fences stand alone and are never quotable.
+      flush();
+      continue;
+    }
+    if (/^[-*•]\s/.test(t) || /^\d+[.)]\s/.test(t)) {
+      flush();
+      buf = t;
+      continue;
+    }
+    if (!buf) {
+      buf = t;
+      continue;
+    }
+    if (/[.!?:"”]$/.test(buf)) {
+      flush();
+      buf = t;
+      continue;
+    }
+    buf = `${buf} ${t}`;
+  }
+  flush();
+
+  const out = [];
+  for (const line of logical) {
+    for (const part of line.split(/(?<=[.!?]["”]?)\s+/)) {
+      const s = cleanSentence(part);
+      if (s.length < 10 || s.length > 240) continue;
+      if (s.includes("[REDACTED")) continue;
+      if (/^https?:\/\//.test(s)) continue;
+      out.push(s);
+    }
+  }
+  return out;
+}
+
+function findExhibitLine(files, phrases, used) {
+  for (const f of files) {
+    for (const sentence of quotableSentences(f.text)) {
+      if (used.has(sentence)) continue;
+      if (phrases.some((p) => phraseRe(p).test(sentence))) {
+        return { quote: sentence, source: f.name };
+      }
+    }
+  }
+  return null;
+}
+
+/** Up to one verbatim exhibit per top category (max 3). */
+export function extractExhibits(files, scores) {
+  const top = Object.entries(scores)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3);
+  const exhibits = [];
+  const used = new Set();
+  for (const [key] of top) {
+    const phrases = EXHIBIT_PHRASES[key];
+    if (!phrases) continue;
+    const found = findExhibitLine(files, phrases, used);
+    if (found) {
+      used.add(found.quote);
+      exhibits.push({
+        category: key,
+        label: CATEGORIES.find((c) => c.key === key)?.label ?? key,
+        ...found,
+      });
+    }
+  }
+  return exhibits;
+}
+
+/** The stamp on the verdict: GUILTY / ACQUITTED / etc., from the top score. */
+export function verdictStamp(scores, topCategory) {
+  const score = scores[topCategory] ?? 0;
+  if (
+    (topCategory === "meanest" || topCategory === "unplugged" || topCategory === "creepiest") &&
+    score >= 50
+  ) {
+    return { text: "GUILTY", sub: "of crimes against their agent" };
+  }
+  if ((topCategory === "nicest" || topCategory === "favorite") && score >= 55) {
+    return { text: "ACQUITTED", sub: "a decent human, by agent standards" };
+  }
+  if (topCategory === "banter" && score >= 55) {
+    return { text: "CHARACTER WITNESS", sub: "the court finds you funny" };
+  }
+  if (topCategory === "paranoid") {
+    return { text: "UNDER SURVEILLANCE", sub: "the court is watching" };
+  }
+  if (topCategory === "ghost") {
+    return { text: "NO SHOW", sub: "the accused barely knows their agent" };
+  }
+  if (topCategory === "power") {
+    return { text: "GUILTY", sub: "of running a small government" };
+  }
+  return { text: "CASE OPEN", sub: "the jury is still out" };
 }
 
 /** One-line share text for the report card. */
